@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.fionn77.usage-routing",
+  "name": "Usage routing",
+  "version": "1.0.0",
+  "author": "fionn77",
+  "description": "What is left of every Claude and Codex subscription behind your CLIProxyAPI: a total per provider that opens into its accounts, with even pace and your limits.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Usage routing",
+    "description": "Claude and Codex usage left across all accounts.",
+    "category": "AI",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "url": "http://127.0.0.1:8317"
+    },
+    "schema": [
+      {
+        "key": "url",
+        "type": "string",
+        "label": "CLIProxyAPI address",
+        "defaultValue": "http://127.0.0.1:8317"
+      }
+    ]
+  }
+}

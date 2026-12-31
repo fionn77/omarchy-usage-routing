@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.log
+*.png
+*.bak*
+.env
+.env.*
+*.pem
+*.key
+secrets/
