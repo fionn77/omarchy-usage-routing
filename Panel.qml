@@ -243,9 +243,7 @@ Panel {
     if (opened) Qt.callLater(root.focusPanel)
   }
   function focusPanel() {
-    if (!opened) return
-    if (asking) typeAddress()
-    else if (panel.loadedContent) panel.loadedContent.forceActiveFocus()
+    if (opened && panel.focusTarget) panel.focusTarget.forceActiveFocus()
   }
   function hasCursor(id) { return cursorActive && stops[cursor] === id }
   function pointAt(id) { cursor = Math.max(0, stops.indexOf(id)); cursorActive = true }
@@ -285,7 +283,6 @@ Panel {
     if (!opened) { editing = false; return }
     nowMs = Date.now()
     refresh()
-    Qt.callLater(root.focusPanel)
   }
 
   // ------------------------------------------------------------------ bar
@@ -342,11 +339,13 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened
-    focusTarget: panel.loadedContent
+    // The panel focuses this by itself when it opens, after anything done here.
+    focusTarget: root.asking && panel.loadedContent ? panel.loadedContent.addressField : panel.loadedContent
     contentWidth: panel.fittedContentWidth(Style.space(360))
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight, Style.space(860))
 
     content: PanelKeyCatcher {
+      readonly property Item addressField: field
       implicitHeight: column.implicitHeight
       anchors.fill: parent
       blocked: root.typing
@@ -404,7 +403,10 @@ Panel {
               text: root.url
               hasCursor: root.hasCursor("address")
               Accessible.name: "Address of your CLIProxyAPI"
-              onActiveFocusChanged: root.typing = activeFocus
+              onActiveFocusChanged: {
+                root.typing = activeFocus
+                if (activeFocus) selectAll()
+              }
               onAccepted: root.connectTo(text)
               Keys.onEscapePressed: {
                 if (!root.editing || root.checked === "") return root.close()
@@ -416,7 +418,7 @@ Panel {
               function leave() { if (panel.loadedContent) panel.loadedContent.forceActiveFocus() }
               Connections {
                 target: root
-                function onTypeAddress() { field.forceActiveFocus(); field.selectAll() }
+                function onTypeAddress() { field.forceActiveFocus() }
                 function onConnectPressed() { root.connectTo(field.text) }
               }
             }

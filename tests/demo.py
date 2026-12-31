@@ -1,9 +1,11 @@
-"""A stand-in proxy with made-up accounts, on loopback: demo.py PORT [plugin|controller]
+"""A stand-in proxy with made-up accounts, on loopback: demo.py PORT [plugin|controller|slow]
 
-The second argument makes it answer like a proxy with that part missing.
+The second argument makes it answer like a proxy with that part missing, or
+only after six seconds.
 """
 import json
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -29,6 +31,8 @@ class Proxy(BaseHTTPRequestHandler):
   missing = sys.argv[2] if len(sys.argv) > 2 else ""
 
   def do_GET(self):
+    if self.missing == "slow":
+      time.sleep(6)
     found = self.path.endswith("/usage.json") and self.missing != "plugin"
     self.send_response(200 if found else 404)
     self.end_headers()
