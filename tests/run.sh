@@ -3,7 +3,7 @@
 #
 #   tests/run.sh NAME THEME URL WIDTHxHEIGHT [step...]
 #
-# Steps: shot (saves /tmp/usage-test-NAME/N.png), or keys joined by commas (Down,Return).
+# Steps: shot (saves /tmp/usage-test-NAME/N.png), type=TEXT, wait (3 seconds), or keys joined by commas (Down,Return).
 # TEST_OPEN=claude,codex starts with those providers open.
 # TEST_CLICK=1 also clicks a provider twice and the button (see CLICKTEST in the output).
 # Needs sway, grim, wtype and an installed Omarchy.
@@ -30,6 +30,8 @@ sleep 4; quickshell ipc -p "$T/cfg" call io.github.fionn77.usage-routing open; s
 n=0
 for step in "$@"; do
   if [[ $step == shot ]]; then grim "$T/$n.png"; n=$((n + 1))
+  elif [[ $step == type=* ]]; then wtype -s 300 "${step#type=}"
+  elif [[ $step == wait ]]; then sleep 3
   else wtype -s 300 $(for key in ${step//,/ }; do echo "-k $key -s 200"; done); fi
   sleep .5
 done

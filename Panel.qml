@@ -236,7 +236,17 @@ Panel {
   readonly property var stops: asking ? ["address", "connect"]
     : providers.filter(function(p) { return p.count > 1 }).map(function(p) { return p.id })
       .concat(problem !== "" ? ["change"] : []).concat(page !== "" ? ["routing"] : [])
-  onAskingChanged: cursorActive = false
+  // The answer that brings the address field, or takes it away, comes while the
+  // panel is open: the keyboard goes with it.
+  onAskingChanged: {
+    cursorActive = false
+    if (opened) Qt.callLater(root.focusPanel)
+  }
+  function focusPanel() {
+    if (!opened) return
+    if (asking) typeAddress()
+    else if (panel.loadedContent) panel.loadedContent.forceActiveFocus()
+  }
   function hasCursor(id) { return cursorActive && stops[cursor] === id }
   function pointAt(id) { cursor = Math.max(0, stops.indexOf(id)); cursorActive = true }
 
@@ -262,7 +272,6 @@ Panel {
 
   function changeAddress() {
     editing = true
-    Qt.callLater(root.typeAddress)
   }
 
   function openRouting() {
@@ -276,10 +285,7 @@ Panel {
     if (!opened) { editing = false; return }
     nowMs = Date.now()
     refresh()
-    Qt.callLater(function() { 
-      if (panel.loadedContent) panel.loadedContent.forceActiveFocus()
-      if (root.asking) root.typeAddress()
-    })
+    Qt.callLater(root.focusPanel)
   }
 
   // ------------------------------------------------------------------ bar
@@ -420,8 +426,9 @@ Panel {
             visible: text !== ""
             width: parent.width
             wrapMode: Text.Wrap
-            color: root.checking && root.asking ? root.dim : root.paceColor("Over pace")
-            text: root.checking && (root.asking || root.checked === "") ? "Checking…" : root.problemText()
+            readonly property bool waiting: root.checking && (root.asking || root.checked === "")
+            color: waiting ? root.dim : root.paceColor("Over pace")
+            text: waiting ? "Checking…" : root.problemText()
           }
 
           ActionRow {
