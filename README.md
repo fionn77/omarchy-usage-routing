@@ -89,9 +89,11 @@ of the same name.
 ## Update and remove
 
 ```sh
-omarchy plugin update io.github.fionn77.usage-routing
+omarchy plugin update io.github.fionn77.usage-routing && omarchy restart shell
 omarchy plugin remove io.github.fionn77.usage-routing
 ```
+
+Without the restart the bar can keep running the version it already loaded.
 
 Removing it leaves nothing behind.
 
