@@ -480,7 +480,12 @@ Panel {
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(t) {
         if (t === "r" || t === "R") root.refresh()
-        else if (t === "\u001a") root.undo()  // Ctrl+Z
+      }
+      // The key itself: what text comes with Ctrl differs per keyboard.
+      Shortcut {
+        sequences: ["Ctrl+Z"]
+        enabled: root.opened && !root.typing
+        onActivated: root.undo()
       }
 
       Flickable {

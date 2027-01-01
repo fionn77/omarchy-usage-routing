@@ -24,10 +24,10 @@ ShellRoot {
     interval: 1500; repeat: true; running: drags.length > 0
     onTriggered: {
       var parts = drags[0].split(":"), bar = null
-      drags = drags.slice(1)
       function walk(o) { if (!o) return; if (o.stop === parts[0] && o.held !== undefined && o.visible) bar = o; for (var i = 0; o.children && i < o.children.length; i++) walk(o.children[i]) }
       for (var i = 0; i < usagePanel.data.length; i++) if (usagePanel.data[i].loadedContent) walk(usagePanel.data[i].loadedContent)
-      if (!bar) return console.log("DRAGTEST no bar", parts[0])
+      if (!bar) return console.log("DRAGTEST waiting for bar", parts[0])  // the panel is still opening
+      drags = drags.slice(1)
       var y = bar.height / 2, from = bar.width * parts[1] / 100, to = bar.width * parts[2] / 100
       tester.mousePress(bar, from, y)
       for (var step = 1; step <= 5; step++) tester.mouseMove(bar, from + (to - from) * step / 5, y)
