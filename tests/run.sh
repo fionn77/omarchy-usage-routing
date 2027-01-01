@@ -6,6 +6,7 @@
 # Steps: shot (saves /tmp/usage-test-NAME/N.png), type=TEXT, wait (3 seconds), or keys joined by commas (Down,Return).
 # TEST_OPEN=claude,codex starts with those providers open.
 # TEST_CLICK=1 also clicks a provider twice and the button (see CLICKTEST in the output).
+# TEST_DRAG="ACCOUNT|five_hour:FROM:TO" drags that account's limit (see shell.qml and DRAGTEST in the output).
 # Needs sway, grim, wtype and an installed Omarchy.
 set -u
 here=$(dirname "$(readlink -f "$0")")
@@ -37,5 +38,5 @@ for step in "$@"; do
 done
 [[ ${TEST_CLICK:-} ]] && sleep 3
 kill $shell $sway; wait 2>/dev/null
-grep -E 'CLICKTEST|io.github.fionn77.usage-routing|Panel.qml' "$T/shell.log" | grep -v 'outside of'
+grep -E 'CLICKTEST|DRAGTEST|io.github.fionn77.usage-routing|Panel.qml' "$T/shell.log" | grep -v 'outside of'
 ls "$T"/*.png

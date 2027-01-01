@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "id": "io.github.fionn77.usage-routing",
   "name": "Usage routing",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "fionn77",
-  "description": "What is left of every Claude and Codex subscription behind your CLIProxyAPI: a total per provider that opens into its accounts, with even pace and your limits.",
+  "description": "What is left of every Claude and Codex subscription behind your CLIProxyAPI: a total per provider that opens into its accounts, with even pace and limits you can drag.",
   "kinds": [
     "bar-widget"
   ],

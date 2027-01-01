@@ -8,7 +8,7 @@ import qs.Ui
 
 // What is left of every Claude and Codex account in the pool: one total per
 // provider, which opens into the accounts it is made of. usage.py reads the
-// numbers; this only draws them.
+// numbers and saves a limit that was dragged; this draws them.
 Panel {
   id: root
   moduleName: "io.github.fionn77.usage-routing"
@@ -64,6 +64,8 @@ Panel {
 
   // A failed check keeps the last numbers on show and says so.
   function apply(text) {
+    // New rows would take the limit out of the hand that drags it.
+    if (moving !== "") { late = text; return }
     var data = null
     try { data = JSON.parse(text) } catch (e) { data = { problem: "unreachable" } }
     nowMs = Date.now()
@@ -77,6 +79,11 @@ Panel {
     editing = false
     stale = data.stale === true
     checked = data.checked
+    editable = data.editable === true && !stale
+    // Saved limits are in these numbers now; the ones still on their way stay.
+    var waiting = {}
+    for (var i = 0; i < saves.length; i++) waiting[saves[i].key] = edits[saves[i].key]
+    edits = waiting
     // The same numbers again leave every row, and what is hovered, alone.
     if (JSON.stringify(data.providers) !== JSON.stringify(providers)) providers = data.providers
   }
@@ -117,6 +124,107 @@ Panel {
     if (provider.count < 2) return
     save("open", isOpen(provider) ? openIds.filter(function(id) { return id !== provider.id }) : openIds.concat([provider.id]))
   }
+
+  // -------------------------------------------------------------- limits
+  //
+  // A limit is dragged on its bar, or moved with the arrow keys after Return.
+  // It shows at once (edits), and is saved when it is let go.
+
+  property bool editable: false
+  property var edits: ({})        // limits not in the numbers yet, by key
+  property string moving: ""      // the one being moved
+  property var before: null       // what it was
+  property string late: ""        // numbers that came meanwhile
+  property var saves: []          // on their way, first one first
+  property var undos: []
+  property string limitProblem: ""
+
+  function keyOf(a) { return editable && a.account !== "" ? a.account + "|" + a.window : "" }
+  function limitOf(a) { var key = keyOf(a); return key !== "" && edits[key] !== undefined ? edits[key] : a.limit }
+  function heldOf(a) { return Math.max(0, Math.min(a.left, limitOf(a) || 0)) }
+  function usable(w) { return w.accounts.reduce(function(sum, a) { return sum + a.left - root.heldOf(a) }, 0) / w.accounts.length }
+  function rowOf(key) {
+    for (var p = 0; p < providers.length; p++)
+      for (var w = 0; w < providers[p].windows.length; w++)
+        for (var i = 0, rows = providers[p].windows[w].accounts; i < rows.length; i++) if (keyOf(rows[i]) === key) return rows[i]
+    return null
+  }
+
+  function showLimit(key, value) {
+    var next = Object.assign({}, edits)
+    next[key] = value
+    edits = next
+  }
+  function startMove(key) {
+    var row = rowOf(key)
+    if (moving !== "" || !row) return false
+    before = limitOf(row)
+    limitProblem = ""
+    moving = key
+    return true
+  }
+  // At the left edge there is no limit.
+  function moveTo(value) { if (moving !== "") showLimit(moving, value < 1 ? null : Math.min(100, Math.round(value))) }
+  function endMove(keep) {
+    if (moving === "") return
+    var key = moving, now = edits[key]
+    if (now === undefined) now = before
+    moving = ""
+    if (!keep) showLimit(key, before)
+    else if (now !== before) {
+      undos = undos.concat([{ key: key, from: before, to: now }]).slice(-20)
+      saveLimit(key, now, before)
+    }
+    if (late !== "") { var text = late; late = ""; apply(text) }
+  }
+  function undo() {
+    if (moving !== "" || undos.length === 0) return
+    var last = undos[undos.length - 1], row = rowOf(last.key)
+    undos = undos.slice(0, -1)
+    // Changed elsewhere since: that stays.
+    if (!row || limitOf(row) !== last.to) return
+    limitProblem = ""
+    showLimit(last.key, last.from)
+    saveLimit(last.key, last.from, last.to)
+  }
+
+  function saveLimit(key, value, old) {
+    saves = saves.concat([{ key: key, value: value, old: old }])
+    saveNext()
+  }
+  function saveNext() {
+    if (writer.running || saves.length === 0) return
+    var at = saves[0].key.lastIndexOf("|")
+    saved = ""
+    writer.command = ["/usr/bin/python3", "-I", Qt.resolvedUrl("usage.py").toString().replace("file://", ""), root.url,
+      saves[0].key.slice(0, at), saves[0].key.slice(at + 1), saves[0].value === null ? "off" : String(saves[0].value)]
+    writer.running = true
+  }
+  property string saved: ""
+  Process {
+    id: writer
+    stdout: SplitParser {
+      splitMarker: ""
+      onRead: function(chunk) { if (root.saved.length < 4096) root.saved += chunk }
+    }
+    onExited: {
+      var answer = {}, done = root.saves[0]
+      try { answer = JSON.parse(root.saved) } catch (e) { }
+      root.saves = root.saves.slice(1)
+      if (answer.saved !== true) {
+        // Not saved: back to what it was, and why.
+        if (!root.saves.some(function(s) { return s.key === done.key })) root.showLimit(done.key, done.old)
+        root.undos = root.undos.filter(function(u) { return u.key !== done.key })
+        root.limitProblem = answer.problem === "readonly" ? "Limits can't be changed from here any more."
+          : answer.problem === "refused" ? "Usage routing didn't save the limit."
+          : "The limit wasn't saved: no answer from " + root.host + "."
+      } else if (answer.applied !== true) root.limitProblem = "The limit is saved, but Usage routing hasn't applied it yet."
+      if (root.saves.length > 0) root.saveNext()
+      else if (reader.running) root.again = true
+      else root.refresh()
+    }
+  }
+  Timer { interval: 60000; running: writer.running; onTriggered: writer.signal(9) }
 
   // ------------------------------------------------------------- address
   //
@@ -186,6 +294,9 @@ Panel {
   }
   Timer { id: themeReload; interval: 300; onTriggered: themeFile.reload() }
 
+  // What a limit holds back: the same colour, dimmed.
+  function faded(tint) { return Util.mix(tint, surface, 0.66) }
+
   function hue(name, fallback) { return palette[name] ? Qt.color(palette[name]) : fallback }
 
   // Each provider its own colour, from the theme.
@@ -223,19 +334,23 @@ Panel {
 
   readonly property bool anyLimitShown: providers.some(function(p) {
     return (p.count === 1 || isOpen(p)) && p.windows.some(function(w) {
-      return w.accounts.some(function(a) { return a.limit !== null })
+      return w.accounts.some(function(a) { return root.limitOf(a) !== null })
     })
   })
 
   // ------------------------------------------------------------- keyboard
   //
-  // Up and down go over the providers that open and the button below them.
+  // Up and down go over the providers that open, the limits that show and the
+  // buttons below them. Return picks a limit up: then left and right move it by
+  // 1, up and down by 5, Return saves it and Escape puts it back.
 
   property bool cursorActive: false
   property int cursor: 0
   readonly property var stops: asking ? ["address", "connect"]
-    : providers.filter(function(p) { return p.count > 1 }).map(function(p) { return p.id })
-      .concat(problem !== "" ? ["change"] : []).concat(page !== "" ? ["routing"] : [])
+    : providers.reduce(function(all, p) {
+        var rows = p.count > 1 && !isOpen(p) ? [] : p.windows.reduce(function(found, w) { return found.concat(w.accounts.map(keyOf)) }, [])
+        return all.concat(p.count > 1 ? [p.id] : [], rows.filter(function(key) { return key !== "" }))
+      }, []).concat(undos.length > 0 ? ["undo"] : []).concat(problem !== "" ? ["change"] : []).concat(page !== "" ? ["routing"] : [])
   // The answer that brings the address field, or takes it away, comes while the
   // panel is open: the keyboard goes with it.
   onAskingChanged: {
@@ -248,7 +363,11 @@ Panel {
   function hasCursor(id) { return cursorActive && stops[cursor] === id }
   function pointAt(id) { cursor = Math.max(0, stops.indexOf(id)); cursorActive = true }
 
-  function moveCursor(dy) {
+  function moveCursor(dx, dy) {
+    if (moving !== "") {
+      var now = edits[moving] !== undefined ? edits[moving] : before
+      return moveTo((now || 0) + dx - dy * 5)
+    }
     if (dy === 0) return
     cursor = cursorActive ? Math.max(0, Math.min(stops.length - 1, cursor + dy)) : 0
     cursorActive = true
@@ -257,7 +376,10 @@ Panel {
   // The keyboard moved the cursor: whatever it landed on scrolls into view.
   signal cursorMoved()
   function activate() {
+    if (moving !== "") return endMove(true)
     if (!cursorActive) return
+    if (stops[cursor] === "undo") return undo()
+    if (String(stops[cursor]).indexOf("|") > 0) { startMove(stops[cursor]); return }
     if (stops[cursor] === "routing") return openRouting()
     if (stops[cursor] === "change") return changeAddress()
     if (stops[cursor] === "address") return typeAddress()
@@ -280,6 +402,8 @@ Panel {
 
   onOpenedChanged: {
     cursorActive = false
+    endMove(false)
+    limitProblem = ""
     if (!opened) { editing = false; return }
     nowMs = Date.now()
     refresh()
@@ -301,7 +425,7 @@ Panel {
     dimmed: root.problem !== "" || root.providers.length === 0
     // The bar draws this one, so nothing in it may look like markup.
     tooltipText: (root.providers.map(function(p) {
-      return p.name + ": " + p.windows.map(function(w) { return w.title.toLowerCase() + " " + root.percent(w.left) }).join(", ") + " left"
+      return p.name + ": " + p.windows.map(function(w) { return w.title.toLowerCase() + " " + root.percent(root.usable(w)) }).join(", ") + " left"
     }).join("\n") || "Usage").replace(/[<>&]/g, "")
     iconComponent: Component {
       Item {
@@ -312,14 +436,15 @@ Panel {
           Rectangle {
             required property int index
             readonly property var win: root.barWindows[index] || null
+            readonly property real amount: win ? root.usable(win) : 0
             y: index * 7
             width: 16
             height: 5
             color: Util.alpha(root.barForeground, 0.3)
             Rectangle {
-              width: parent.win ? Math.round(parent.width * Math.max(0, Math.min(100, parent.win.left)) / 100) : 0
+              width: Math.round(parent.width * Math.max(0, Math.min(100, parent.amount)) / 100)
               height: parent.height
-              color: parent.win && parent.win.left < 10 ? Commons.Color.urgent : root.barForeground
+              color: parent.win && parent.amount < 10 ? Commons.Color.urgent : root.barForeground
             }
           }
         }
@@ -349,11 +474,14 @@ Panel {
       implicitHeight: column.implicitHeight
       anchors.fill: parent
       blocked: root.typing
-      onMoveRequested: function(dx, dy) { root.moveCursor(dy) }
+      onMoveRequested: function(dx, dy) { root.moveCursor(dx, dy) }
       onActivateRequested: root.activate()
-      onCloseRequested: root.close()
+      onCloseRequested: if (root.moving !== "") root.endMove(false); else root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
-      onTextKey: function(t) { if (t === "r" || t === "R") root.refresh() }
+      onTextKey: function(t) {
+        if (t === "r" || t === "R") root.refresh()
+        else if (t === "\u001a") root.undo()  // Ctrl+Z
+      }
 
       Flickable {
         id: flick
@@ -447,11 +575,35 @@ Panel {
             ProviderBlock { width: column.width; onReached: function(item) { flick.reveal(item) } }
           }
 
-          Row {
-            spacing: Style.space(16)
+          Item {
             visible: root.providers.length > 0 && !root.asking
-            Key { text: "Even pace"; mark: root.foreground }
-            Key { visible: root.anyLimitShown; text: "Your limit"; mark: Commons.Color.urgent }
+            width: parent.width
+            height: undoButton.height
+            Row {
+              spacing: Style.space(16)
+              anchors.verticalCenter: parent.verticalCenter
+              Key { text: "Even pace"; mark: root.foreground }
+              Key { visible: root.anyLimitShown; text: "Your limit"; mark: Commons.Color.urgent; before: root.faded(root.providerColor(root.providers.length > 0 ? root.providers[0].id : "")) }
+            }
+            ActionRow {
+              id: undoButton
+              visible: root.undos.length > 0
+              anchors.right: parent.right
+              width: Style.space(64)
+              stop: "undo"
+              text: "Undo"
+              padding: Style.space(8)
+              onActivated: root.undo()
+              onReached: function(item) { flick.reveal(item) }
+            }
+          }
+
+          Label {
+            visible: text !== "" && !root.asking
+            width: parent.width
+            wrapMode: Text.Wrap
+            color: root.paceColor("Over pace")
+            text: root.limitProblem
           }
 
           ActionRow {
@@ -481,13 +633,14 @@ Panel {
     id: action
     property string stop
     property alias text: actionLabel.text
+    property real padding: Style.space(16)
     signal activated()
     signal reached(var item)
     Connections {
       target: root
       function onCursorMoved() { if (action.hasCursor) action.reached(action) }
     }
-    height: actionLabel.implicitHeight + Style.space(16)
+    height: actionLabel.implicitHeight + padding
     bordered: true
     foreground: root.foreground
     hasCursor: root.hasCursor(stop)
@@ -514,15 +667,28 @@ Panel {
   component Key: Row {
     property alias text: keyLabel.text
     property color mark
+    property color before: "transparent"
     spacing: Style.space(6)
+    Rectangle { visible: parent.before.a > 0; width: Style.space(12); height: Style.space(6); color: parent.before; anchors.verticalCenter: parent.verticalCenter }
     Rectangle { width: 2; height: Style.space(12); color: parent.mark; anchors.verticalCenter: parent.verticalCenter }
     Label { id: keyLabel; color: root.dim; font.pixelSize: Style.font.bodySmall }
   }
 
   // Filled as far as there is left, with a line where an even pace would be
-  // and one at the limit set in Usage routing.
+  // and one at the limit. What the limit holds back is faded. With a stop, the
+  // limit is dragged by its line; without a limit, out of the bar's left edge.
   component Meter: Item {
     id: meter
+    property string stop: ""
+    property real held: 0
+    property color dimmed: root.faded(fill)
+    readonly property bool moved: stop !== "" && root.moving === stop
+    readonly property bool pointed: grip.containsMouse || moved || (stop !== "" && root.hasCursor(stop))
+    signal reached(var item)
+    Connections {
+      target: root
+      function onCursorMoved() { if (meter.stop !== "" && root.hasCursor(meter.stop)) meter.reached(meter) }
+    }
     property real amount: 0
     property var pace: null
     property var limit: null
@@ -541,9 +707,59 @@ Panel {
         color: meter.fill
         Behavior on width { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
       }
+      Rectangle {
+        height: parent.height
+        width: parent.width * Math.max(0, Math.min(100, meter.held)) / 100
+        radius: parent.radius
+        color: meter.dimmed
+      }
     }
     Tick { visible: meter.pace !== null; x: meter.at(meter.pace || 0); color: root.foreground }
-    Tick { visible: meter.limit !== null; x: meter.at(meter.limit || 0); color: Commons.Color.urgent }
+    Tick {
+      visible: meter.limit !== null || (meter.stop !== "" && meter.pointed)
+      opacity: meter.limit !== null || meter.moved ? 1 : 0.6
+      x: meter.at(meter.limit || 0) - (thick ? 1 : 0)
+      width: thick ? 4 : 2
+      readonly property bool thick: meter.stop !== "" && meter.pointed && meter.limit !== null
+      color: Commons.Color.urgent
+    }
+    Rectangle {
+      visible: meter.stop !== "" && root.hasCursor(meter.stop)
+      anchors.fill: parent
+      anchors.margins: -Style.space(5)
+      color: "transparent"
+      border.width: meter.moved ? 2 : 1
+      border.color: Commons.Color.accent
+      radius: Style.cornerRadius
+    }
+    MouseArea {
+      id: grip
+      // Only the line can be caught, so a press elsewhere changes nothing.
+      readonly property real reach: Style.space(10)
+      function near(x) { return Math.abs(x - reach - meter.at(meter.limit || 0)) <= reach }
+      visible: meter.stop !== ""
+      anchors.fill: parent
+      anchors.leftMargin: -reach
+      anchors.rightMargin: -reach
+      anchors.topMargin: -Style.space(5)
+      anchors.bottomMargin: -Style.space(5)
+      hoverEnabled: true
+      preventStealing: true
+      cursorShape: meter.moved || (containsMouse && near(mouseX)) ? Qt.SizeHorCursor : Qt.ArrowCursor
+      property real offset: 0
+      onEntered: if (root.moving === "") root.cursorActive = false
+      onPressed: function(mouse) {
+        if (!near(mouse.x) || !root.startMove(meter.stop)) { mouse.accepted = false; return }
+        offset = mouse.x - reach - meter.at(meter.limit || 0)
+      }
+      onPositionChanged: function(mouse) {
+        if (pressed && meter.moved) root.moveTo((mouse.x - reach - offset) / (meter.width - 2) * 100)
+      }
+      onReleased: if (meter.moved) root.endMove(true)
+      onCanceled: if (meter.moved) root.endMove(false)
+    }
+    Accessible.role: stop !== "" ? Accessible.Slider : Accessible.Graphic
+    Accessible.name: limit !== null ? "Limit " + Math.round(limit) + "% left" : "No limit"
   }
 
   // Edged in the panel's own colour, so it stands out on the fill as well.
@@ -623,6 +839,8 @@ Panel {
         id: windowBlock
         required property var modelData
         readonly property string word: root.paceWord(modelData)
+        readonly property real free: root.usable(modelData)
+        readonly property int held: Math.round(modelData.left) - Math.round(free)
         readonly property var only: modelData.accounts.length === 1 && !block.opens ? modelData.accounts[0] : null
         width: block.width
         spacing: Style.space(6)
@@ -635,16 +853,27 @@ Panel {
           Label {
             id: figure
             anchors.top: title.bottom
-            text: root.percent(windowBlock.modelData.left)
+            text: root.percent(windowBlock.free)
             font.pixelSize: Style.font.display
             font.bold: true
           }
-          Label { anchors.left: figure.right; anchors.leftMargin: Style.space(8); anchors.baseline: figure.baseline; text: "left" }
+          Label { id: leftWord; anchors.left: figure.right; anchors.leftMargin: Style.space(8); anchors.baseline: figure.baseline; text: "left" }
+          Label {
+            visible: windowBlock.held > 0
+            anchors.left: leftWord.right
+            anchors.leftMargin: Style.space(8)
+            anchors.baseline: figure.baseline
+            text: windowBlock.held + "% held back"
+            color: root.dim
+            font.pixelSize: Style.font.bodySmall
+          }
           Label {
             anchors.right: parent.right
             anchors.baseline: figure.baseline
-            text: root.gainText(windowBlock.modelData)
-            color: root.dim
+            readonly property var limit: windowBlock.only ? root.limitOf(windowBlock.only) : null
+            readonly property bool moved: !!windowBlock.only && root.moving !== "" && root.moving === root.keyOf(windowBlock.only)
+            text: !moved ? root.gainText(windowBlock.modelData) : limit === null ? "no limit" : (limit > windowBlock.modelData.left ? "pauses at " : "limit ") + root.percent(limit)
+            color: moved ? root.paceColor("Over pace") : root.dim
             font.pixelSize: Style.font.bodySmall
           }
         }
@@ -654,8 +883,11 @@ Panel {
           height: Style.space(12)
           amount: windowBlock.modelData.left
           pace: windowBlock.modelData.pace
-          limit: windowBlock.only ? windowBlock.only.limit : null
+          limit: windowBlock.only ? root.limitOf(windowBlock.only) : null
+          held: windowBlock.modelData.left - windowBlock.free
+          stop: windowBlock.only ? root.keyOf(windowBlock.only) : ""
           fill: block.tint
+          onReached: function(item) { block.reached(item) }
         }
 
         Label {
@@ -679,7 +911,7 @@ Panel {
             spacing: Style.space(6)
             Repeater {
               model: block.opened ? windowBlock.modelData.accounts : []
-              AccountRow { width: parts.width; tint: block.tint }
+              AccountRow { width: parts.width; tint: block.tint; onReached: function(item) { block.reached(item) } }
             }
           }
         }
@@ -693,6 +925,10 @@ Panel {
     id: line
     required property var modelData
     property color tint
+    readonly property var limit: root.limitOf(modelData)
+    readonly property real held: root.heldOf(modelData)
+    readonly property bool moved: root.moving !== "" && root.moving === root.keyOf(modelData)
+    signal reached(var item)
     readonly property real nameWidth: Style.space(60)
     spacing: Style.space(2)
 
@@ -707,11 +943,15 @@ Panel {
         height: Style.space(6)
         amount: line.modelData.left
         pace: line.modelData.pace
-        limit: line.modelData.limit
+        limit: line.limit
+        held: line.held
+        stop: root.keyOf(line.modelData)
         fill: Util.mix(line.tint, root.surface, 0.25)
+        dimmed: root.faded(line.tint)
+        onReached: function(item) { line.reached(item) }
       }
-      Label { id: value; width: Style.space(34); anchors.right: wait.left; horizontalAlignment: Text.AlignRight; text: root.percent(line.modelData.left); font.pixelSize: Style.font.bodySmall }
-      Label { id: wait; width: Style.space(58); anchors.right: parent.right; horizontalAlignment: Text.AlignRight; text: root.until(line.modelData.reset); color: root.dim; font.pixelSize: Style.font.bodySmall }
+      Label { id: value; width: Style.space(34); anchors.right: wait.left; horizontalAlignment: Text.AlignRight; text: line.moved ? (line.limit === null ? "off" : root.percent(line.limit)) : root.percent(line.modelData.left - line.held); color: line.moved ? root.paceColor("Over pace") : root.foreground; font.pixelSize: Style.font.bodySmall }
+      Label { id: wait; width: Style.space(58); anchors.right: parent.right; horizontalAlignment: Text.AlignRight; text: line.moved ? (line.limit > line.modelData.left ? "pauses" : "limit") : root.until(line.modelData.reset); color: line.moved ? root.paceColor("Over pace") : root.dim; font.pixelSize: Style.font.bodySmall }
     }
     Label {
       visible: line.modelData.note !== ""

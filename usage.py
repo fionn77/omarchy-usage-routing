@@ -2,9 +2,12 @@
 """Print what is left of each provider's accounts as JSON, for Panel.qml.
 
   usage.py ADDRESS     ADDRESS is CLIProxyAPI's, such as http://127.0.0.1:8317
+  usage.py ADDRESS ACCOUNT five_hour|weekly PERCENT|off
+                       sets that account's limit, where Usage routing allows it
 
 Reads usage.json of the proxy's Usage routing plugin (1.28 or newer). That
-needs no key and nothing is changed. Claude and Codex accounts signed in on
+needs no key and nothing is changed. A limit goes only to the address that
+usage.json names for it, and only when that is on the proxy's own host. Claude and Codex accounts signed in on
 this machine with `omarchy agent account add` and not in the pool are added
 from Omarchy's own collectors.
 
@@ -82,6 +85,47 @@ def fetch(address):
   return report
 
 
+def limits_address(address, report):
+  """Where limits can be set, or "" when they can't be: on the proxy's own host only."""
+  named = report.get("limits_url")
+  if not isinstance(named, str) or not named or len(named) > MAX_TEXT or not named.isprintable() or " " in named:
+    return ""
+  proxy = urlsplit(address)
+  if named.startswith("/") and not named.startswith("//"):
+    return f"{proxy.scheme}://{proxy.netloc}{named}"
+  try:
+    parts = urlsplit(named)
+    parts.port
+  except ValueError:
+    return ""
+  same = parts.scheme in ("http", "https") and parts.hostname == proxy.hostname and "@" not in parts.netloc
+  return named if same else ""
+
+
+def set_limit(address, account, window, value):
+  """Saves one limit. Raises the reason it wasn't: readonly, refused or unreachable."""
+  percent = None if value == "off" else int(value)
+  target = limits_address(address, fetch(address))
+  if not target:
+    raise Problem("readonly")
+  request = urllib.request.Request(target + "/limit", method="POST", headers={"Content-Type": "application/json"},
+                                   data=json.dumps({"account": account, "window": window, "percent": percent}).encode())
+  opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirects)
+  try:
+    with opener.open(request, timeout=30) as response:
+      answer = json.loads(response.read(MAX_BYTES))
+      if answer["saved"] is not True:
+        raise ValueError
+      return {"saved": True, "applied": answer.get("applied") is True}
+  except urllib.error.HTTPError as exc:
+    exc.close()
+    raise Problem("refused") from None
+  except OSError:
+    raise Problem("unreachable") from None
+  except (ValueError, KeyError, TypeError, RecursionError):
+    raise Problem("refused") from None
+
+
 def text(value):
   """One line of printable text, or ""."""
   return "".join(c for c in value if c.isprintable())[:MAX_TEXT] if isinstance(value, str) else ""
@@ -123,13 +167,17 @@ def pool(report, now):
       rows = {}
       for title, (window, left, reset) in windows.items():
         rows[title] = row(label, title, left, reset, now)
-        limit = percent(window.get("limit"))
+        limit = rows[title]["fixed"] = percent(window.get("limit"))
+        # A limit that keeps to pace moves by itself, so it isn't one to drag.
+        if window.get("keep_pace") is not True:
+          rows[title].update(account=full, window=window["id"])
         if window.get("keep_pace") is True and rows[title]["pace"] is not None:
           points = percent(window.get("pace_points"))
           limit = max(limit or 0, rows[title]["pace"] - (5 if points is None else points))
         rows[title]["limit"] = limit
       if weekly and weekly[1] < 1 and "Session" in rows:
-        rows["Session"].update(left=0, pace=None, reset="", limit=None, note="Used up for the week")
+        rows["Session"].update(left=0, pace=None, reset="", limit=None, fixed=None, account="",
+                               note="Used up for the week")
       if account.get("paused") is True and rows:
         below = [r for r in rows.values() if r["limit"] is not None and r["left"] < r["limit"]]
         if below:
@@ -145,7 +193,8 @@ def row(name, title, left, reset, now):
   pace = None
   if reset and reset > now:
     pace = round(min(1, (reset - now) / SPANS[title]) * 100, 1)
-  return {"name": name, "left": left, "pace": pace, "reset": reset.isoformat() if reset else "", "limit": None, "note": ""}
+  return {"name": name, "left": left, "pace": pace, "reset": reset.isoformat() if reset else "", "limit": None,
+          "note": "", "fixed": None, "account": "", "window": ""}
 
 
 def small_file(path):
@@ -218,9 +267,11 @@ def total(title, rows, now):
   pace = sum(r["left"] if r["pace"] is None else r["pace"] for r in rows) / count
   coming = [r for r in rows if r["reset"] and r["left"] < 100 and datetime.fromisoformat(r["reset"]) > now]
   first = min(coming, key=lambda r: r["reset"], default=None)
+  # Below its limit an account has nothing to use, so it gains from there.
+  gain = 100 - max(first["left"], first["fixed"] or 0) if first else 0
   return {"title": title, "left": sum(r["left"] for r in rows) / count,
           "pace": pace if any(r["pace"] is not None for r in rows) else None,
-          "gain": (100 - first["left"]) / count if first else 0, "gainAt": first["reset"] if first else "",
+          "gain": gain / count, "gainAt": first["reset"] if first else "",
           "accounts": rows}
 
 
@@ -243,7 +294,7 @@ def report(address, now):
     raise Problem("accounts")
   checked = moment(data.get("checked"))
   return {"checked": checked.isoformat() if checked else now.isoformat(), "stale": data.get("stale") is True,
-          "providers": result}
+          "editable": bool(limits_address(address, data)), "providers": result}
 
 
 def main():
@@ -254,8 +305,11 @@ def main():
   out = {}
   try:
     address = base(sys.argv[1] if len(sys.argv) > 1 else "")
-    out = {"address": address, "page": address + RESOURCE + "/status"}
-    out.update(report(address, datetime.now(timezone.utc)))
+    if len(sys.argv) == 5:
+      out = set_limit(address, *sys.argv[2:])
+    else:
+      out = {"address": address, "page": address + RESOURCE + "/status"}
+      out.update(report(address, datetime.now(timezone.utc)))
   except Problem as exc:
     out["problem"] = str(exc)
   signal.alarm(0)

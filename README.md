@@ -9,9 +9,12 @@ Omarchy bar.
 - **One total per provider**, for the session and the week. Press it to see the
   accounts it is made of.
 - **Even pace and your limits** are marked on every bar: the light line is where
-  steady use would be now, the red one is the limit you set.
+  steady use would be now, the red one is the limit you set. What a limit holds
+  back is faded, and the numbers leave it out.
+- **Drag a limit** to change it, where Usage routing allows that.
 - **When more comes back:** "+13% in 2h 5m" is the next account to reset.
-- **No key needed.** It only reads, and never changes anything in the proxy.
+- **No key needed**, neither to read nor to change a limit. Nothing else can be
+  changed from here.
 - It takes the colours of your Omarchy theme.
 
 ## Requirements
@@ -36,9 +39,32 @@ Otherwise open the panel and enter the proxy's address.
   session and week.
 - **Middle-click**, or `R` in the panel, checks now. It checks by itself every
   minute.
-- **Arrow keys and Return** open a provider or press a button.
-- **Open Usage routing** opens the plugin's page, where you change limits and
-  order.
+- **Drag a red line** to change a limit. Drag it out of a bar's left edge to set
+  one, and back to the edge to remove it. It is saved when you let go; **Undo**
+  or `Ctrl+Z` puts it back. A limit above what is left pauses the account.
+- **Arrow keys and Return** open a provider, press a button or pick up a limit:
+  then left and right move it by 1, up and down by 5, Return saves it and Escape
+  puts it back.
+- **Open Usage routing** opens the plugin's page, for the order and everything
+  else.
+
+### Changing limits
+
+Limits can be dragged once Usage routing says where to save them. That needs
+version 1.29 of the plugin and its controller, with these two lines in
+`~/.config/cliproxy-usage/env` on the proxy's machine, then
+`scripts/install.sh` there:
+
+```sh
+CLIPROXY_MCP=1
+CLIPROXY_LIMITS_URL=http://127.0.0.1:8318
+```
+
+This works for a proxy on this machine. For one elsewhere, publish port 8318 to
+your own devices and name that address, or a path on the proxy's own address;
+see [Setting limits from another program](https://github.com/fionn77/cliproxy-usage-routing/blob/main/docs/REFERENCE.md#setting-limits-from-another-program).
+It has no login: whoever can reach it can change limits. Without it the panel
+only reads. A limit that keeps to pace moves by itself and can't be dragged.
 
 Every account counts the same in a total, because the proxy doesn't say how
 large a plan is. Accounts switched off in Usage routing are left out. If you
@@ -49,7 +75,9 @@ of the same name.
 ## What it reads and writes
 
 - It requests `/v0/resource/plugins/usage-routing/usage.json` from the address
-  you enter, and nothing else on the network. It follows no redirects.
+  you enter. When you change a limit, it sends the account's name, the window and
+  the percentage to the address that file names, if that is on the same host.
+  Nothing else on the network, and it follows no redirects.
 - It reads Omarchy's list of agent accounts in
   `~/.local/state/omarchy/agents/accounts`. With two or more accounts there, it
   runs Omarchy's own `omarchy-agent-usage-claude` and `omarchy-agent-usage-codex`,

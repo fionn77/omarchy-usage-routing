@@ -28,9 +28,10 @@ def usage(*accounts, **more):
 
 
 class Reader(unittest.TestCase):
-  def ask(self, answer, code=200, path="", headers=()):
+  def ask(self, answer, code=200, path="", headers=(), limit=(), reply=(200, {"saved": True, "applied": True})):
     body = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
     self.paths = paths = []
+    self.posts = posts = []
 
     class Proxy(BaseHTTPRequestHandler):
       def do_GET(self):
@@ -44,18 +45,26 @@ class Reader(unittest.TestCase):
         except OSError:
           pass
 
+      def do_POST(self):
+        posts.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+        self.send_response(reply[0])
+        if reply[0] == 302:
+          self.send_header("Location", "/elsewhere")
+        self.end_headers()
+        self.wfile.write(json.dumps(reply[1]).encode())
+
       def log_message(self, *args):
         pass
 
     server = HTTPServer(("127.0.0.1", 0), Proxy)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()  # stops at once
     self.addCleanup(server.server_close)
     self.addCleanup(server.shutdown)
-    return self.run_script(f"http://127.0.0.1:{server.server_port}{path}")
+    return self.run_script(f"http://127.0.0.1:{server.server_port}{path}", *limit)
 
-  def run_script(self, address):
+  def run_script(self, address, *limit):
     with tempfile.TemporaryDirectory() as home:
-      done = subprocess.run([sys.executable, "-I", str(SCRIPT), address], capture_output=True, text=True, timeout=30,
+      done = subprocess.run([sys.executable, "-I", str(SCRIPT), address, *limit], capture_output=True, text=True, timeout=30,
                             env={"HOME": home, "PATH": "/usr/bin:/bin", "http_proxy": "http://127.0.0.1:9"})
       self.assertEqual(done.stderr, "")
       self.assertEqual(list(Path(home).iterdir()), [])  # writes nothing
@@ -104,6 +113,43 @@ class Reader(unittest.TestCase):
     self.assertEqual(self.run_script("127.0.0.1:9")["problem"], "unreachable")
     for bad in ("", "file:///etc/passwd", "http://", "http://user:secret@host", "http://host:port"):
       self.assertEqual(self.run_script(bad), {"problem": "address"})
+
+  def test_which_limits_can_be_dragged(self):
+    accounts = (account("claude-home", window("five_hour", 40, 2.5, limit=20), window("weekly", 60, 84, pace=True)),
+                account("claude-work", window("five_hour", 80, 5, limit=50), window("weekly", 0, 24)))
+    self.assertFalse(self.ask(usage(*accounts))["editable"])
+    out = self.ask(usage(*accounts, limits_url="/usage-mcp"))
+    self.assertTrue(out["editable"])
+    session, weekly = out["providers"][0]["windows"]
+    self.assertEqual([(r["account"], r["window"]) for r in session["accounts"]], [("claude-home", "five_hour"), ("", "five_hour")])
+    self.assertEqual([r["account"] for r in weekly["accounts"]], ["", "claude-work"])  # keeps to pace: moves by itself
+    for elsewhere in ("http://evil.example/x", "//evil.example", "https://127.0.0.1@evil.example", "file:///etc", 5, "/a b"):
+      self.assertFalse(self.ask(usage(*accounts, limits_url=elsewhere))["editable"], elsewhere)
+    self.assertTrue(self.ask(usage(*accounts, limits_url="http://127.0.0.1:8318"))["editable"])
+
+  def test_below_its_limit_an_account_gains_from_there(self):
+    out = self.ask(usage(account("claude-home", window("five_hour", 10, 2, limit=40))))
+    self.assertEqual(out["providers"][0]["windows"][0]["gain"], 60)
+
+  def test_a_limit_is_saved(self):
+    home = usage(account("claude-home", window("five_hour", 40, 2)), limits_url="/usage-mcp")
+    self.assertEqual(self.ask(home, limit=("claude-home", "five_hour", "30")), {"saved": True, "applied": True})
+    self.assertEqual(self.posts, [("/usage-mcp/limit", {"account": "claude-home", "window": "five_hour", "percent": 30})])
+    self.ask(home, limit=("claude-home", "weekly", "off"))
+    self.assertIsNone(self.posts[0][1]["percent"])
+    late = self.ask(home, limit=("claude-home", "weekly", "5"), reply=(200, {"saved": True, "applied": False}))
+    self.assertEqual(late, {"saved": True, "applied": False})
+
+  def test_a_limit_that_is_not_saved_says_why(self):
+    home = usage(account("claude-home", window("five_hour", 40, 2)), limits_url="/usage-mcp")
+    limit = ("claude-home", "five_hour", "30")
+    self.assertEqual(self.ask({**home, "limits_url": ""}, limit=limit), {"problem": "readonly"})
+    self.assertEqual(self.ask({**home, "limits_url": "http://evil.example"}, limit=limit), {"problem": "readonly"})
+    self.assertEqual(self.posts, [])
+    for reply in ((400, {"error": "x"}), (502, {}), (302, {}), (200, {}), (200, [1])):
+      with self.subTest(reply):
+        self.assertEqual(self.ask(home, limit=limit, reply=reply), {"problem": "refused"})
+        self.assertEqual(len(self.posts), 1)  # no redirect is followed
 
   def test_hostile_answers_stay_small(self):
     self.assertEqual(self.ask(b"[" * 600_000)["problem"], "plugin")
