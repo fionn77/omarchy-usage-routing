@@ -101,10 +101,11 @@ Removing it leaves nothing behind.
 python3 -m unittest discover -s tests             # the reader
 python3 -I usage.py http://127.0.0.1:8317         # the numbers alone
 python3 -I tests/demo.py 8399 &                   # a stand-in proxy with made-up accounts
+tests/limits.sh                                   # drags limits in the panel, in hidden displays
 tests/run.sh demo tokyo-night http://127.0.0.1:8399 900x1000 shot   # the panel, in a hidden display
 ```
 
-`tests/run.sh` needs `sway`, `grim` and `wtype`.
+`tests/run.sh` and `tests/limits.sh` need `sway`, `grim` and `wtype`.
 
 MIT License, see [LICENSE](LICENSE). Not affiliated with Omarchy, CLIProxyAPI,
 Anthropic or OpenAI.
